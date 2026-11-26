@@ -41,6 +41,7 @@ data class EntryLog(
     val idNumber: String = "",
     val plateNumber: String = "",
     val vehicleType: String = "",
+    val meansDetail: String = "",
     val purpose: String = "",
     val residentId: String = "",
     val unitNumber: String = "",
@@ -63,3 +64,15 @@ data class PreApproval(
     val used: Boolean = false,
     @ServerTimestamp val createdAt: Date? = null
 )
+fun EntryLog.meansText(): String {
+    val m = when (vehicleType) {
+        "" -> ""
+        "ON_FOOT" -> "On foot"
+        "CAR" -> "Car"
+        "MOTORCYCLE" -> "Motorcycle"
+        "BICYCLE" -> "Bicycle"
+        "OTHER" -> meansDetail.ifBlank { "Other" }
+        else -> vehicleType
+    }
+    return if (plateNumber.isNotBlank()) "$m • $plateNumber" else m
+}

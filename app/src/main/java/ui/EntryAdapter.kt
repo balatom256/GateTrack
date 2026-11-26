@@ -1,6 +1,7 @@
 package SmartSecurity.gatetrackapplication.ui.guard
 
 import SmartSecurity.gatetrackapplication.data.model.EntryLog
+import SmartSecurity.gatetrackapplication.data.model.meansText
 import SmartSecurity.gatetrackapplication.databinding.ItemEntryBinding
 import android.graphics.Color
 import android.view.LayoutInflater
@@ -35,8 +36,9 @@ class EntryAdapter(
 
         holder.b.tvName.text = e.visitorName.ifBlank { e.plateNumber.ifBlank { "Unknown" } }
 
-        val sb = StringBuilder("${e.entryType} • ${e.direction} • Unit ${e.unitNumber}")
-        if (e.plateNumber.isNotBlank()) sb.append("\n${e.vehicleType.ifBlank { "VEHICLE" }}: ${e.plateNumber}")
+        val sb = StringBuilder("${e.entryType} • ${e.direction} • ${e.unitNumber}")
+        val means = e.meansText()
+        if (means.isNotBlank()) sb.append("\nTransport: $means")
         if (e.purpose.isNotBlank()) sb.append("\nPurpose: ${e.purpose}")
         if (e.preApproved) sb.append("\nExpected visitor (pre-registered)")
         holder.b.tvDetail.text = sb.toString()

@@ -4,6 +4,7 @@ import SmartSecurity.gatetrackapplication.data.model.EntryLog
 import SmartSecurity.gatetrackapplication.databinding.ActivityNewEntryBinding
 import android.os.Bundle
 import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -21,7 +22,10 @@ class NewEntryActivity : AppCompatActivity() {
 
     private val types = listOf("VISITOR", "RESIDENT")
     private val directions = listOf("ENTRY", "EXIT")
-    private val vehicleTypes = listOf("CAR", "MOTORCYCLE", "OTHER")
+    private val meansValues = listOf("ON_FOOT", "CAR", "MOTORCYCLE", "BICYCLE", "OTHER")
+    private val meansLabels = listOf("On foot", "Car", "Motorcycle", "Bicycle", "Other (specify)")
+
+    private fun norm(s: String) = s.uppercase().replace(Regex("[^A-Z0-9]"), "")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,14 +36,34 @@ class NewEntryActivity : AppCompatActivity() {
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, types)
         binding.spDirection.adapter =
             ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, directions)
-        binding.spVehicleType.adapter =
-            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, vehicleTypes)
+        binding.spMeans.adapter =
+            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, meansLabels)
 
-        binding.cbVehicle.setOnCheckedChangeListener { _, checked ->
-            binding.plateBox.visibility = if (checked) View.VISIBLE else View.GONE
-            if (!checked) binding.etPlate.setText("")
+        binding.spMeans.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                val m = meansValues[pos]
+                binding.plateBox.visibility =
+                    if (m == "CAR" || m == "MOTORCYCLE") View.VISIBLE else View.GONE
+                binding.otherBox.visibility = if (m == "OTHER") View.VISIBLE else View.GONE
+            }
+
+            override fun onNothingSelected(p: AdapterView<*>?) {}
         }
+
         binding.btnSave.setOnClickListener { save() }
+
+        db.collection("users").whereEqualTo("role", "RESIDENT").get()
+            .addOnSuccessListener { snap ->
+                intent.getStringExtra("name")?.let { binding.etName.setText(it) }
+                intent.getStringExtra("address")?.let { binding.etUnit.setText(it, false) }
+                intent.getStringExtra("purpose")?.let { binding.etPurpose.setText(it) }
+                val addresses = snap.documents
+                    .mapNotNull { it.getString("unitNumber") }
+                    .filter { it.isNotBlank() }
+                binding.etUnit.setAdapter(
+                    ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, addresses)
+                )
+            }
     }
 
     private fun save() {
@@ -47,14 +71,14 @@ class NewEntryActivity : AppCompatActivity() {
         val direction = directions[binding.spDirection.selectedItemPosition]
         val name = binding.etName.text.toString().trim()
         val idNumber = binding.etIdNumber.text.toString().trim()
-        val hasVehicle = binding.cbVehicle.isChecked
-        val plate = if (hasVehicle)
+        val means = meansValues[binding.spMeans.selectedItemPosition]
+        val needsPlate = means == "CAR" || means == "MOTORCYCLE"
+        val plate = if (needsPlate)
             binding.etPlate.text.toString().uppercase().replace(Regex("[^A-Z0-9]"), "")
         else ""
-        val vehicleType =
-            if (hasVehicle) vehicleTypes[binding.spVehicleType.selectedItemPosition] else ""
+        val detail = if (means == "OTHER") binding.etOther.text.toString().trim() else ""
         val purpose = binding.etPurpose.text.toString().trim()
-        val unit = binding.etUnit.text.toString().trim().uppercase()
+        val unit = binding.etUnit.text.toString().trim()
 
         if (type == "VISITOR" && direction == "ENTRY" && name.isEmpty()) {
             toast("Enter the visitor's name")
@@ -64,8 +88,12 @@ class NewEntryActivity : AppCompatActivity() {
             toast("Enter the visitor's name or plate to mark them as left")
             return
         }
-        if (hasVehicle && plate.isEmpty()) {
-            toast("Enter the plate number of the vehicle")
+        if (needsPlate && plate.isEmpty()) {
+            toast("Enter the plate number")
+            return
+        }
+        if (direction == "ENTRY" && means == "OTHER" && detail.isEmpty()) {
+            toast("Specify the means of transport")
             return
         }
 
@@ -77,7 +105,7 @@ class NewEntryActivity : AppCompatActivity() {
         }
 
         if (unit.isEmpty()) {
-            toast("Enter the unit")
+            toast("Enter the address being visited")
             return
         }
 
@@ -89,7 +117,8 @@ class NewEntryActivity : AppCompatActivity() {
             visitorName = name,
             idNumber = idNumber,
             plateNumber = plate,
-            vehicleType = vehicleType,
+            vehicleType = means,
+            meansDetail = detail,
             purpose = purpose,
             unitNumber = unit,
             guardId = guard?.uid ?: "",
@@ -97,37 +126,36 @@ class NewEntryActivity : AppCompatActivity() {
         )
 
         db.collection("users")
-            .whereEqualTo("unitNumber", unit)
             .whereEqualTo("role", "RESIDENT")
             .get()
             .addOnSuccessListener { users ->
-                val resident = users.documents.firstOrNull()
+                val resident = users.documents.firstOrNull {
+                    norm(it.getString("unitNumber").orEmpty()) == norm(unit)
+                }
                 if (resident == null) {
                     setLoading(false)
-                    toast("No resident found for unit $unit")
+                    toast("No resident found at $unit")
                     return@addOnSuccessListener
                 }
                 val residentId = resident.id
+                val b = base.copy(
+                    residentId = residentId,
+                    unitNumber = resident.getString("unitNumber").orEmpty()
+                )
 
                 if (type == "RESIDENT") {
                     val presence = if (direction == "ENTRY") "INSIDE" else "OUT"
                     val rName = name.ifEmpty { resident.getString("fullName").orEmpty() }
                     resident.reference.update("presence", presence)
                         .addOnSuccessListener {
-                            store(
-                                base.copy(
-                                    residentId = residentId,
-                                    visitorName = rName,
-                                    status = "APPROVED"
-                                )
-                            )
+                            store(b.copy(visitorName = rName, status = "APPROVED"))
                         }
                         .addOnFailureListener {
                             setLoading(false)
                             toast("Error: ${it.message}")
                         }
                 } else {
-                    checkPreApproval(base.copy(residentId = residentId), residentId, name)
+                    checkPreApproval(b, residentId, name)
                 }
             }
             .addOnFailureListener {
@@ -198,7 +226,6 @@ class NewEntryActivity : AppCompatActivity() {
                         log.copy(
                             status = "APPROVED",
                             preApproved = true,
-                            presence = "INSIDE",
                             purpose = log.purpose.ifBlank { match.getString("purpose").orEmpty() }
                         )
                     )
